@@ -68,7 +68,7 @@
 	}
 
 	if (!empty($_GET['format']) && $_GET['format'] == 'csv') {
-		$sql = "select provider_name, provider_description, provider_enabled from v_providers where domain_uuid = :domain_uuid order by provider_name asc";
+		$sql = "select provider_name, provider_description, provider_enabled from v_billing_providers where domain_uuid = :domain_uuid order by provider_name asc";
 		$rows = $database->select($sql, ['domain_uuid' => $_SESSION['domain_uuid']], 'all');
 		$filename = "providers_".date('Y-m-d').".csv";
 		header("Content-Type: application/force-download");
@@ -90,7 +90,7 @@
 	$document['title'] = $text['label-providers'];
 	require_once "resources/header.php";
 
-	$sql = "select count(provider_uuid) as num_rows from v_providers ";
+	$sql = "select count(provider_uuid) as num_rows from v_billing_providers ";
 	$sql .= "where domain_uuid = :domain_uuid ";
 	$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
 	if (!empty($search)) {
@@ -104,7 +104,7 @@
 	list($paging_controls_mini, $rows_per_page) = paging($num_rows, $param, $rows_per_page, true);
 	$offset = $rows_per_page * $page;
 
-	$sql = "select * from v_providers ";
+	$sql = "select * from v_billing_providers ";
 	$sql .= "where domain_uuid = :domain_uuid ";
 	$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
 	if (!empty($search)) {

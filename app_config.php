@@ -61,9 +61,9 @@
 		$apps[$x]['permissions'][$y]['name'] = "call_type_delete";
 		$apps[$x]['permissions'][$y]['groups'][] = "superadmin";
 
-	//schema details - v_providers
+	//schema details - v_billing_providers
 		$y=0;
-		$apps[$x]['db'][$y]['table']['name'] = "v_providers";
+		$apps[$x]['db'][$y]['table']['name'] = "v_billing_providers";
 		$apps[$x]['db'][$y]['table']['parent'] = "";
 
 		$z=0;
@@ -206,7 +206,7 @@
 		$apps[$x]['db'][$y]['fields'][$z]['type']['sqlite'] = "text";
 		$apps[$x]['db'][$y]['fields'][$z]['type']['mysql'] = "char(36)";
 		$apps[$x]['db'][$y]['fields'][$z]['key']['type'] = "foreign";
-		$apps[$x]['db'][$y]['fields'][$z]['key']['reference']['table'] = "v_providers";
+		$apps[$x]['db'][$y]['fields'][$z]['key']['reference']['table'] = "v_billing_providers";
 		$apps[$x]['db'][$y]['fields'][$z]['key']['reference']['field'] = "provider_uuid";
 		$apps[$x]['db'][$y]['fields'][$z]['description']['en-us'] = "";
 		$z++;

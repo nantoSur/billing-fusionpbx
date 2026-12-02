@@ -22,7 +22,7 @@
 
 	$provider_name = '';
 	if (!empty($provider_uuid_filter) && is_uuid($provider_uuid_filter)) {
-		$pname = $database->select("select provider_name from v_providers where provider_uuid = :uuid limit 1", ['uuid' => $provider_uuid_filter], 'column');
+		$pname = $database->select("select provider_name from v_billing_providers where provider_uuid = :uuid limit 1", ['uuid' => $provider_uuid_filter], 'column');
 		if ($pname) $provider_name = $pname;
 	}
 
@@ -57,7 +57,7 @@
 		p.provider_name, ct.call_type_name
 		from v_cdr_rated r
 		inner join v_xml_cdr c on r.xml_cdr_uuid = c.xml_cdr_uuid
-		left join v_providers p on r.provider_uuid = p.provider_uuid
+		left join v_billing_providers p on r.provider_uuid = p.provider_uuid
 		left join v_provider_rates pr on r.provider_rate_uuid = pr.provider_rate_uuid
 		left join v_call_types ct on pr.call_type_uuid = ct.call_type_uuid
 		where c.start_stamp >= :start_date
@@ -249,7 +249,7 @@
 	} else {
 		$filter_domain = $_SESSION['domain_uuid'];
 	}
-	$sql_providers = "select provider_uuid, provider_name from v_providers where provider_enabled = 'true' and domain_uuid = :domain_uuid order by provider_name asc";
+	$sql_providers = "select provider_uuid, provider_name from v_billing_providers where provider_enabled = 'true' and domain_uuid = :domain_uuid order by provider_name asc";
 	$providers = $database->select($sql_providers, ['domain_uuid' => $filter_domain], 'all');
 	if (!empty($providers)) {
 		foreach ($providers as $p) {
