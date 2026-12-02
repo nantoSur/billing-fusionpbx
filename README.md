@@ -1,145 +1,145 @@
 # Billing FusionPBX
 
-Aplikasi billing dan manajemen tarif panggilan keluar (outbound) untuk [FusionPBX](https://www.fusionpbx.com/). Aplikasi ini membaca CDR dari `v_xml_cdr`, menghitung biaya panggilan berdasarkan prefix tujuan dan provider gateway, lalu menyimpan hasilnya ke `v_cdr_rated` untuk kebutuhan laporan dan invoice.
+A billing and rate-management application for outbound calls on [FusionPBX](https://www.fusionpbx.com/). It reads CDRs from `v_xml_cdr`, calculates call costs based on the destination prefix and the gateway provider, and stores the results in `v_cdr_rated` for reporting and invoicing.
 
-> Status: aplikasi komunitas (custom app), bukan bagian resmi dari distribusi FusionPBX. Uji dulu di server staging sebelum dipakai di produksi.
+> Status: community/custom app, not part of the official FusionPBX distribution. Test it on a staging server before using it in production.
 
-## Daftar Isi
+## Table of Contents
 
-- [Fitur](#fitur)
-- [Alur Kerja](#alur-kerja)
-- [Kebutuhan Sistem](#kebutuhan-sistem)
-- [Struktur Database](#struktur-database)
-- [Tutorial Deploy](#tutorial-deploy)
-  - [1. Backup](#1-backup)
-  - [2. Unduh Kode Aplikasi](#2-unduh-kode-aplikasi)
-  - [3. Atur Kepemilikan dan Permission File](#3-atur-kepemilikan-dan-permission-file)
-  - [4. Registrasi Aplikasi ke FusionPBX](#4-registrasi-aplikasi-ke-fusionpbx)
-  - [5. Tambah Kolom provider_uuid di v_gateways](#5-tambah-kolom-provider_uuid-di-v_gateways)
-  - [6. Verifikasi Instalasi](#6-verifikasi-instalasi)
-- [Konfigurasi Awal](#konfigurasi-awal)
-  - [Tipe Panggilan](#tipe-panggilan)
-  - [Provider](#provider)
-  - [Tarif (Rates)](#tarif-rates)
-  - [Mapping Gateway ke Provider](#mapping-gateway-ke-provider)
-  - [Permission dan Group](#permission-dan-group)
-- [Import dan Export CSV](#import-dan-export-csv)
-- [Rating CDR](#rating-cdr)
-  - [Rating Manual dari UI](#rating-manual-dari-ui)
-  - [Rating Otomatis dengan Cron](#rating-otomatis-dengan-cron)
-  - [Logika Perhitungan](#logika-perhitungan)
-- [Laporan dan Invoice](#laporan-dan-invoice)
-- [Checklist Deploy](#checklist-deploy)
+- [Features](#features)
+- [How It Works](#how-it-works)
+- [Requirements](#requirements)
+- [Database Schema](#database-schema)
+- [Deployment Tutorial](#deployment-tutorial)
+  - [1. Back Up First](#1-back-up-first)
+  - [2. Download the Application](#2-download-the-application)
+  - [3. Set File Ownership and Permissions](#3-set-file-ownership-and-permissions)
+  - [4. Register the Application with FusionPBX](#4-register-the-application-with-fusionpbx)
+  - [5. Add the provider_uuid Column to v_gateways](#5-add-the-provider_uuid-column-to-v_gateways)
+  - [6. Verify the Installation](#6-verify-the-installation)
+- [Initial Configuration](#initial-configuration)
+  - [Call Types](#call-types)
+  - [Providers](#providers)
+  - [Rates](#rates)
+  - [Map Gateway to Provider](#map-gateway-to-provider)
+  - [Permissions and Groups](#permissions-and-groups)
+- [CSV Import and Export](#csv-import-and-export)
+- [CDR Rating](#cdr-rating)
+  - [Manual Rating from the UI](#manual-rating-from-the-ui)
+  - [Automatic Rating with Cron](#automatic-rating-with-cron)
+  - [Calculation Logic](#calculation-logic)
+- [Reports and Invoices](#reports-and-invoices)
+- [Deployment Checklist](#deployment-checklist)
 - [Troubleshooting](#troubleshooting)
-- [Backup, Upgrade, dan Uninstall](#backup-upgrade-dan-uninstall)
-- [Keamanan](#keamanan)
-- [Struktur File](#struktur-file)
-- [Lisensi](#lisensi)
+- [Backup, Upgrade, and Uninstall](#backup-upgrade-and-uninstall)
+- [Security](#security)
+- [File Structure](#file-structure)
+- [License](#license)
 
-## Fitur
+## Features
 
-- Dashboard ringkasan: total panggilan, panggilan outbound, CDR yang belum di-rating, dan biaya bulan berjalan.
-- Master data multi-domain: provider, tipe panggilan, dan tarif per prefix.
-- Rating otomatis dari `v_xml_cdr` ke `v_cdr_rated`, baik lewat UI maupun cron CLI.
-- Pencocokan tarif dengan metode **longest prefix match** (prefix terpanjang menang).
-- Perhitungan biaya beli, harga jual, dan profit per panggilan.
-- Import CSV untuk provider, tipe panggilan, dan tarif.
-- Export CSV untuk provider, tipe panggilan, tarif, laporan, dan invoice.
-- Invoice dalam tampilan HTML, export CSV, dan PDF.
-- Penandaan CDR sebagai `invoiced` agar tidak tertagih dua kali.
-- Dukungan filter domain untuk superadmin dengan permission `domain_select`.
+- Dashboard summary: total calls, outbound calls, unrated CDRs, and current-month cost.
+- Multi-domain master data: providers, call types, and per-prefix rates.
+- Automatic rating from `v_xml_cdr` to `v_cdr_rated`, either through the UI or a CLI cron job.
+- Longest-prefix-match rate selection.
+- Purchase cost, sale price, and profit calculation per call.
+- CSV import for providers, call types, and rates.
+- CSV export for providers, call types, rates, reports, and invoices.
+- Invoices in HTML, with CSV and PDF export.
+- Mark CDRs as `invoiced` so they are not billed twice.
+- Domain filter support for superadmins with the `domain_select` permission.
 
-## Alur Kerja
+## How It Works
 
 ```text
 FreeSWITCH
-   │  menyimpan CDR
-   ▼
+   |  stores CDRs
+   v
 v_xml_cdr
-   │  billing_cron.php / tombol "Rate CDRs"
-   │  1. ambil panggilan outbound dengan billsec > 0
-   │  2. cari nama gateway dari kolom last_arg
-   │  3. cocokkan gateway -> provider (v_gateways.provider_uuid)
-   │  4. cari rate dengan prefix terpanjang
-   │  5. hitung biaya, harga jual, profit
-   ▼
+   |  billing_cron.php / "Rate CDRs" button
+   |  1. select outbound calls with billsec > 0
+   |  2. extract the gateway name from last_arg
+   |  3. map gateway -> provider (v_gateways.provider_uuid)
+   |  4. find the rate with the longest matching prefix
+   |  5. calculate cost, sale price, and profit
+   v
 v_cdr_rated
-   │
-   ├── Billing Report  (rincian + profit)
-   └── Invoice         (cost + flag invoiced + export CSV/PDF)
+   |
+   +--> Billing Report  (details + profit)
+   +--> Invoice         (cost + invoiced flag + CSV/PDF export)
 ```
 
-## Kebutuhan Sistem
+## Requirements
 
-| Komponen | Kebutuhan |
+| Component | Requirement |
 |---|---|
-| FusionPBX | 5.x (disarankan branch 5.4 / 5.5 / master terbaru) |
-| Database | PostgreSQL (disarankan). Query rating memakai operator `||` sehingga tidak kompatibel dengan MySQL. |
-| PHP | 7.4+ (disarankan 8.1/8.2), ekstensi `pdo_pgsql`, `mbstring`, `json` |
-| Web server | Nginx atau Apache sesuai instalasi FusionPBX |
-| FreeSWITCH | CDR logging aktif dan CDR tersimpan di `v_xml_cdr` |
-| Akses | User `superadmin` FusionPBX |
-| TCPDF | `resources/tcpdf/tcpdf.php` (biasanya sudah ada di FusionPBX) untuk export PDF |
-| OS contoh | Debian 12 / Ubuntu 22.04 / 24.04, web user `www-data` |
+| FusionPBX | 5.x (5.4 / 5.5 / recent master recommended) |
+| Database | PostgreSQL (recommended). The rating query uses the `||` operator, so it is not compatible with MySQL. |
+| PHP | 7.4+ (8.1/8.2 recommended), with `pdo_pgsql`, `mbstring`, and `json` extensions |
+| Web server | Nginx or Apache, matching your FusionPBX installation |
+| FreeSWITCH | CDR logging enabled and CDRs stored in `v_xml_cdr` |
+| Access | A FusionPBX `superadmin` user |
+| TCPDF | `resources/tcpdf/tcpdf.php` (usually bundled with FusionPBX) for PDF export |
+| Example OS | Debian 12 / Ubuntu 22.04 / 24.04, web user `www-data` |
 
-Pastikan aplikasi **xml_cdr** sudah berjalan dan CDR panggilan keluar benar-benar masuk ke tabel `v_xml_cdr`. Tanpa CDR, aplikasi billing tidak akan menghasilkan data.
+Make sure the **xml_cdr** application is running and outbound CDRs are actually being written to `v_xml_cdr`. Without CDRs, the billing application has no data to process.
 
-## Struktur Database
+## Database Schema
 
-Aplikasi membuat empat tabel berikut saat upgrade schema:
+The application creates the following four tables during the schema upgrade:
 
-| Tabel | Fungsi |
+| Table | Purpose |
 |---|---|
-| `v_providers` | Master provider / carrier |
-| `v_call_types` | Kategori panggilan (contoh: Nasional, Internasional) |
-| `v_provider_rates` | Tarif per provider dan prefix tujuan |
-| `v_cdr_rated` | Hasil rating per CDR |
+| `v_providers` | Provider / carrier master data |
+| `v_call_types` | Call categories (for example: National, International) |
+| `v_provider_rates` | Rates per provider and destination prefix |
+| `v_cdr_rated` | Rating result per CDR |
 
-Kolom penting:
+Important columns:
 
 - `v_provider_rates`: `provider_uuid`, `call_type_uuid`, `rate_prefix`, `rate_name`, `rate_cost`, `rate_sale_cost`, `rate_setup_fee`, `rate_increment`, `rate_currency`, `rate_enabled`.
 - `v_cdr_rated`: `xml_cdr_uuid`, `provider_uuid`, `provider_rate_uuid`, `rate_prefix`, `rate_cost`, `rate_increment`, `billable_seconds`, `setup_fee`, `total_cost`, `sale_cost`, `profit`, `currency`, `invoiced`.
 
-Aplikasi **tidak** menambahkan kolom ke tabel bawaan FusionPBX. Namun rating membutuhkan satu kolom tambahan di `v_gateways`, yaitu `provider_uuid`, yang harus dibuat manual (lihat [langkah 5](#5-tambah-kolom-provider_uuid-di-v_gateways)).
+The application does **not** add columns to built-in FusionPBX tables. However, rating requires one extra column in `v_gateways`, namely `provider_uuid`, which must be created manually (see [step 5](#5-add-the-provider_uuid-column-to-v_gateways)).
 
-## Tutorial Deploy
+## Deployment Tutorial
 
-Contoh di bawah memakai instalasi FusionPBX standar di `/var/www/fusionpbx` dengan web server user `www-data`. Sesuaikan path, nama database, dan user jika instalasi Anda berbeda.
+The examples below assume a standard FusionPBX installation at `/var/www/fusionpbx` with the web server user `www-data`. Adjust the path, database name, and user if your installation differs.
 
-### 1. Backup
+### 1. Back Up First
 
-Selalu backup database dan folder aplikasi sebelum mengubah schema.
+Always back up the database and application folder before changing the schema.
 
 ```bash
-# Backup database (sesuaikan nama database)
+# Back up the database (adjust the database name)
 sudo -u postgres pg_dump fusionpbx > /root/fusionpbx-$(date +%F).sql
 
-# Backup folder FusionPBX (minimal folder app)
+# Back up the FusionPBX folder (at minimum the app folder)
 sudo tar czf /root/fusionpbx-app-$(date +%F).tar.gz /var/www/fusionpbx/app
 ```
 
-Cek hasil backup:
+Check the backups:
 
 ```bash
 ls -lh /root/fusionpbx-*.sql /root/fusionpbx-app-*.tar.gz
 ```
 
-### 2. Unduh Kode Aplikasi
+### 2. Download the Application
 
-Aplikasi harus berada di folder `app/billing` agar URL dan `require` di dalam kode bekerja.
+The application must live in the `app/billing` folder so the URLs and `require` statements inside the code work correctly.
 
-**Opsi A - Git clone (disarankan):**
+**Option A - Git clone (recommended):**
 
 ```bash
 cd /var/www/fusionpbx/app
 
-# Jika folder billing sudah ada, pindahkan dulu
+# If a billing folder already exists, move it aside first
 sudo mv billing billing.bak.$(date +%F) 2>/dev/null || true
 
 sudo git clone https://github.com/nantoSur/billing-fusionpbx.git billing
 ```
 
-**Opsi B - Download ZIP:**
+**Option B - Download the ZIP:**
 
 ```bash
 cd /tmp
@@ -148,7 +148,7 @@ unzip -o billing.zip
 sudo mv billing-fusionpbx-main /var/www/fusionpbx/app/billing
 ```
 
-Hasil akhirnya harus seperti ini:
+The result should look like this:
 
 ```text
 /var/www/fusionpbx/app/billing/
@@ -163,14 +163,14 @@ Hasil akhirnya harus seperti ini:
 └── ...
 ```
 
-Cek sintaks PHP:
+Check the PHP syntax:
 
 ```bash
 cd /var/www/fusionpbx/app/billing
 for f in *.php; do php -l "$f" || break; done
 ```
 
-### 3. Atur Kepemilikan dan Permission File
+### 3. Set File Ownership and Permissions
 
 ```bash
 sudo chown -R www-data:www-data /var/www/fusionpbx/app/billing
@@ -178,25 +178,25 @@ sudo find /var/www/fusionpbx/app/billing -type d -exec chmod 755 {} \;
 sudo find /var/www/fusionpbx/app/billing -type f -exec chmod 644 {} \;
 ```
 
-Jika web server user bukan `www-data` (misalnya `nginx` atau `apache`), ganti sesuai user tersebut.
+If your web server user is not `www-data` (for example `nginx` or `apache`), use that user instead.
 
-### 4. Registrasi Aplikasi ke FusionPBX
+### 4. Register the Application with FusionPBX
 
-FusionPBX akan membaca `app_config.php` (schema + permission) dan `app_menu.php` (menu).
+FusionPBX reads `app_config.php` (schema + permissions) and `app_menu.php` (menu).
 
-**Lewat Web UI:**
+**Using the Web UI:**
 
-1. Login sebagai `superadmin`.
-2. Buka **Advanced > Upgrade**.
-3. Centang dan jalankan berurutan:
-   - **Schema** — membuat tabel `v_providers`, `v_call_types`, `v_provider_rates`, `v_cdr_rated`.
-   - **App Defaults** — memindai default aplikasi (aplikasi ini tidak punya `app_defaults.php`, jadi tidak ada perubahan khusus).
-   - **Menu Defaults** — menambahkan menu Billing.
-   - **Permission Defaults** — mendaftarkan permission aplikasi.
-4. Klik **Execute**.
-5. **Logout lalu login kembali** agar session permission diperbarui.
+1. Log in as `superadmin`.
+2. Go to **Advanced > Upgrade**.
+3. Check and run the following, in order:
+   - **Schema** — creates `v_providers`, `v_call_types`, `v_provider_rates`, and `v_cdr_rated`.
+   - **App Defaults** — scans application defaults (this app has no `app_defaults.php`, so nothing specific changes).
+   - **Menu Defaults** — adds the Billing menu.
+   - **Permission Defaults** — registers the application permissions.
+4. Click **Execute**.
+5. **Log out and log back in** so the session picks up the new permissions.
 
-**Lewat CLI (alternatif):**
+**Using the CLI (alternative):**
 
 ```bash
 sudo -u www-data php /var/www/fusionpbx/core/upgrade/upgrade.php --schema
@@ -205,30 +205,30 @@ sudo -u www-data php /var/www/fusionpbx/core/upgrade/upgrade.php --menu default
 sudo -u www-data php /var/www/fusionpbx/core/upgrade/upgrade.php --permissions
 ```
 
-> Catatan: `--menu default` mengembalikan seluruh menu ke default. Jika menu FusionPBX Anda sudah banyak dikustomisasi, gunakan centang **Menu Defaults** di UI atau tambahkan menu Billing secara manual lewat **Advanced > Menu Manager**:
+> Note: `--menu default` restores the entire menu to its default state. If your FusionPBX menu is heavily customized, use the **Menu Defaults** checkbox in the UI instead, or add the Billing menu manually through **Advanced > Menu Manager**:
 >
 > - Title: `Billing`
 > - Link: `/app/billing/billing.php`
 > - Parent: `Reports`
 > - Groups: `admin`, `superadmin`
 
-Verifikasi tabel sudah dibuat:
+Verify that the tables were created:
 
 ```bash
 sudo -u postgres psql fusionpbx -c "\dt v_providers v_call_types v_provider_rates v_cdr_rated"
 ```
 
-### 5. Tambah Kolom provider_uuid di v_gateways
+### 5. Add the provider_uuid Column to v_gateways
 
-Ini langkah yang **wajib** dan sering terlewat. Saat memproses CDR, aplikasi menjalankan query:
+This is a **required** step and is easy to miss. When processing CDRs, the application runs:
 
 ```sql
 select provider_uuid from v_gateways where gateway = ...
 ```
 
-FusionPBX standar belum memiliki kolom `provider_uuid` di `v_gateways`. Jika kolom ini tidak ada, cron dan tombol rating akan gagal dengan error `column "provider_uuid" does not exist`.
+A standard FusionPBX installation does not have a `provider_uuid` column in `v_gateways`. Without it, the cron job and the rating button fail with `column "provider_uuid" does not exist`.
 
-Jalankan SQL berikut (lewat **Advanced > SQL Query** atau `psql`):
+Run the following SQL (through **Advanced > SQL Query** or `psql`):
 
 ```bash
 sudo -u postgres psql fusionpbx <<'SQL'
@@ -237,20 +237,20 @@ CREATE INDEX IF NOT EXISTS idx_v_gateways_provider_uuid ON v_gateways (provider_
 SQL
 ```
 
-Verifikasi:
+Verify it:
 
 ```bash
 sudo -u postgres psql fusionpbx -c "\d v_gateways" | grep provider_uuid
 ```
 
-Kolom ini tidak otomatis terisi. Mapping gateway ke provider dilakukan setelah master provider dibuat, lihat [Mapping Gateway ke Provider](#mapping-gateway-ke-provider).
+This column is not populated automatically. Map gateways to providers after creating the provider master data; see [Map Gateway to Provider](#map-gateway-to-provider).
 
-### 6. Verifikasi Instalasi
+### 6. Verify the Installation
 
-1. Login sebagai superadmin.
-2. Pastikan menu **Reports > Billing** muncul.
-3. Buka halaman Billing. Dashboard harus tampil tanpa error.
-4. Cek tabel lewat psql:
+1. Log in as superadmin.
+2. Confirm that the **Reports > Billing** menu appears.
+3. Open the Billing page. The dashboard should load without errors.
+4. Check the tables with psql:
 
 ```bash
 sudo -u postgres psql fusionpbx -c "select count(*) from v_providers;"
@@ -258,86 +258,86 @@ sudo -u postgres psql fusionpbx -c "select count(*) from v_provider_rates;"
 sudo -u postgres psql fusionpbx -c "select count(*) from v_cdr_rated;"
 ```
 
-Jika halaman blank atau 500, lihat [Troubleshooting](#troubleshooting).
+If the page is blank or returns a 500 error, see [Troubleshooting](#troubleshooting).
 
-## Konfigurasi Awal
+## Initial Configuration
 
-Urutan pengisian data yang benar:
+The correct data-entry order is:
 
 ```text
-Tipe Panggilan  ->  Provider  ->  Tarif  ->  Mapping Gateway  ->  Rating
+Call Types  ->  Providers  ->  Rates  ->  Gateway Mapping  ->  Rating
 ```
 
-### Tipe Panggilan
+### Call Types
 
 Menu: **Reports > Billing > Call Types**.
 
-Field:
+Fields:
 
-| Field | Keterangan |
+| Field | Description |
 |---|---|
-| `call_type_name` | Nama tipe, contoh `Nasional`, `Internasional`, `SMS` |
-| `call_type_description` | Deskripsi opsional |
+| `call_type_name` | Type name, for example `National`, `International`, `SMS` |
+| `call_type_description` | Optional description |
 | `call_type_enabled` | `true` / `false` |
 
-Tipe panggilan hanya bersifat pengelompokan untuk laporan. Tipe ini tidak memengaruhi pencocokan prefix.
+Call types are only used to group data for reports. They do not affect prefix matching.
 
-### Provider
+### Providers
 
 Menu: **Reports > Billing > Providers**.
 
-Field:
+Fields:
 
-| Field | Keterangan |
+| Field | Description |
 |---|---|
-| `provider_name` | Nama provider, harus unik per domain karena dipakai saat import tarif |
-| `provider_description` | Deskripsi opsional |
+| `provider_name` | Provider name; must be unique per domain because it is used during rate import |
+| `provider_description` | Optional description |
 | `provider_enabled` | `true` / `false` |
 
-Provider mewakili carrier / terminating partner. Satu provider biasanya berpasangan dengan satu gateway outbound.
+A provider represents a carrier or terminating partner. One provider is usually paired with one outbound gateway.
 
-### Tarif (Rates)
+### Rates
 
 Menu: **Reports > Billing > Rates > Add**.
 
-| Field | Keterangan |
+| Field | Description |
 |---|---|
-| `provider_uuid` | Provider pemilik tarif (wajib) |
-| `call_type_uuid` | Tipe panggilan (opsional) |
-| `rate_prefix` | Prefix tujuan, contoh `62812`, `021`, `1415` (wajib) |
-| `rate_name` | Nama tarif, contoh `Indonesia Mobile` |
-| `rate_cost` | Harga beli per menit dalam IDR (wajib) |
-| `rate_sale_cost` | Harga jual per menit dalam IDR (opsional) |
-| `rate_setup_fee` | Biaya sambungan sekali per panggilan (IDR) |
-| `rate_increment` | Pembulatan detik: `1`, `6`, `10`, `30`, `60` |
-| `rate_currency` | Kode mata uang, default `IDR` |
+| `provider_uuid` | Rate owner (required) |
+| `call_type_uuid` | Call type (optional) |
+| `rate_prefix` | Destination prefix, for example `62812`, `021`, `1415` (required) |
+| `rate_name` | Rate name, for example `Indonesia Mobile` |
+| `rate_cost` | Purchase price per minute in IDR (required) |
+| `rate_sale_cost` | Sale price per minute in IDR (optional) |
+| `rate_setup_fee` | One-time connection fee per call (IDR) |
+| `rate_increment` | Billing rounding increment in seconds: `1`, `6`, `10`, `30`, `60` |
+| `rate_currency` | Currency code, defaults to `IDR` |
 | `rate_enabled` | `true` / `false` |
 
-Aturan pencocokan:
+Matching rules:
 
-- Tarif dicocokkan dengan `destination_number LIKE '<prefix>%'`.
-- Jika beberapa prefix cocok, **prefix terpanjang yang dipakai**.
-- Jika gateway berhasil dipetakan ke provider, hanya tarif milik provider tersebut yang dipertimbangkan.
-- Jika gateway tidak terpetakan, aplikasi memakai tarif dari provider mana pun dengan prefix terpanjang.
+- A rate matches when `destination_number LIKE '<prefix>%'`.
+- When multiple prefixes match, the **longest prefix wins**.
+- If the gateway is mapped to a provider, only that provider's rates are considered.
+- If the gateway is not mapped, the application uses a rate from any provider with the longest matching prefix.
 
-Contoh: panggilan ke `628123456789` akan cocok dengan prefix `62812` (lebih spesifik) sebelum `62` atau `628`.
+Example: a call to `628123456789` matches the prefix `62812` (more specific) before `62` or `628`.
 
-### Mapping Gateway ke Provider
+### Map Gateway to Provider
 
-Ambil daftar gateway dan provider:
+List gateways and providers:
 
 ```bash
 sudo -u postgres psql fusionpbx -c "select gateway_uuid, domain_uuid, gateway, provider_uuid from v_gateways order by gateway;"
 sudo -u postgres psql fusionpbx -c "select provider_uuid, domain_uuid, provider_name from v_providers order by provider_name;"
 ```
 
-Update berdasarkan `gateway_uuid` (paling aman):
+Update by `gateway_uuid` (safest):
 
 ```bash
 sudo -u postgres psql fusionpbx -c "update v_gateways set provider_uuid = '<PROVIDER_UUID>' where gateway_uuid = '<GATEWAY_UUID>';"
 ```
 
-Atau berdasarkan nama gateway dan nama provider dalam domain yang sama:
+Or by gateway name and provider name within the same domain:
 
 ```bash
 sudo -u postgres psql fusionpbx <<'SQL'
@@ -350,13 +350,13 @@ WHERE g.domain_uuid = p.domain_uuid
 SQL
 ```
 
-Nama gateway diambil dari `last_arg` CDR dengan pola `sofia/gateway/<nama-gateway>`. Pastikan nama di `v_gateways.gateway` sama persis dengan nama gateway yang dipakai dialplan.
+The gateway name is taken from the CDR `last_arg` field using the pattern `sofia/gateway/<gateway-name>`. Make sure `v_gateways.gateway` exactly matches the gateway name used in your dialplan.
 
-### Permission dan Group
+### Permissions and Groups
 
-Permission default dari `app_config.php`:
+Default permissions from `app_config.php`:
 
-| Permission | Group default |
+| Permission | Default groups |
 |---|---|
 | `billing_view` | admin, superadmin |
 | `billing_report` | admin, superadmin |
@@ -374,31 +374,31 @@ Permission default dari `app_config.php`:
 | `call_type_edit` | superadmin |
 | `call_type_delete` | superadmin |
 
-Artinya: admin hanya bisa melihat dashboard, laporan, dan invoice. Untuk mengelola provider/tarif, gunakan superadmin atau tambahkan permission ke group lain lewat **Advanced > Group Manager**.
+In practice, admins can only view the dashboard, reports, and invoices. To manage providers and rates, use superadmin or grant the permissions to other groups through **Advanced > Group Manager**.
 
-Setelah mengubah group atau permission, **logout lalu login kembali**, dan jika perlu jalankan **Status > SIP Status > Flush Cache**.
+After changing groups or permissions, **log out and log back in**, and if needed run **Status > SIP Status > Flush Cache**.
 
-## Import dan Export CSV
+## CSV Import and Export
 
-Setiap halaman master (Providers, Rates, Call Types) punya tombol **CSV** (export) dan **Import CSV**.
+Each master page (Providers, Rates, Call Types) has a **CSV** button (export) and an **Import CSV** button.
 
-Aturan umum import:
+General import rules:
 
-- Baris pertama **wajib header**. Import selalu mulai dari baris kedua.
-- Simpan file sebagai **UTF-8**.
-- Delimiter yang didukung: koma `,`, pipe `|`, titik koma `;`, atau tab.
-- Nama field di header otomatis dipetakan jika sama dengan nama field; jika tidak, petakan manual di layar preview.
-- Import berjalan per domain yang sedang aktif di session.
+- The first row **must be a header**. Import always starts from the second row.
+- Save the file as **UTF-8**.
+- Supported delimiters: comma `,`, pipe `|`, semicolon `;`, or tab.
+- Header fields are mapped automatically when they match the field names; otherwise map them manually on the preview screen.
+- Import runs for the domain currently active in the session.
 
-### Import Tipe Panggilan
+### Import Call Types
 
 ```csv
 call_type_name,call_type_description,call_type_enabled
-Nasional,Panggilan nasional,true
-Internasional,Panggilan internasional,true
+National,National calls,true
+International,International calls,true
 ```
 
-### Import Provider
+### Import Providers
 
 ```csv
 provider_name,provider_description,provider_enabled
@@ -406,49 +406,49 @@ TELKOM,PT Telkom Indonesia,true
 XL AXIATA,PT XL Axiata Tbk,true
 ```
 
-### Import Tarif
+### Import Rates
 
 ```csv
 provider_name,call_type_name,rate_prefix,rate_name,rate_cost,rate_setup_fee,rate_increment,rate_currency,rate_enabled
-TELKOM,Nasional,021,Jakarta,900,0,60,IDR,true
-TELKOM,Nasional,0813,Indonesia Mobile,900,0,6,IDR,true
-XL AXIATA,Nasional,0817,XL Mobile,850,0,6,IDR,true
+TELKOM,National,021,Jakarta,900,0,60,IDR,true
+TELKOM,National,0813,Indonesia Mobile,900,0,6,IDR,true
+XL AXIATA,National,0817,XL Mobile,850,0,6,IDR,true
 ```
 
-Catatan penting:
+Important notes:
 
-- `provider_name` dan `call_type_name` harus **sama persis** dengan data yang sudah ada.
-- `rate_cost` wajib dan harus numerik.
-- Import tarif **belum mendukung kolom `rate_sale_cost`**. Setelah import, isi harga jual lewat halaman edit tarif, atau update via SQL jika diperlukan.
-- Jika provider tidak ditemukan, tarif tetap diimpor dengan `provider_uuid` kosong dan bisa ikut cocok untuk gateway yang belum dipetakan.
-- Urutan import: **Tipe Panggilan -> Provider -> Tarif**.
+- `provider_name` and `call_type_name` must exactly match existing records.
+- `rate_cost` is required and must be numeric.
+- Rate import **does not support `rate_sale_cost` yet**. After importing, fill in the sale price through the rate edit page, or update it via SQL if necessary.
+- If a provider is not found, the rate is still imported with an empty `provider_uuid` and may match gateways that are not mapped.
+- Import order: **Call Types -> Providers -> Rates**.
 
-Export tarif menghasilkan kolom yang sama seperti contoh di atas, sehingga bisa dipakai sebagai template.
+Rate export produces the same columns as the example above, so it can be used as a template.
 
-## Rating CDR
+## CDR Rating
 
-Rating adalah proses memindahkan CDR outbound dari `v_xml_cdr` ke `v_cdr_rated` beserta hasil perhitungan biaya.
+Rating moves outbound CDRs from `v_xml_cdr` into `v_cdr_rated` together with the calculated costs.
 
-### Rating Manual dari UI
+### Manual Rating from the UI
 
-1. Buka **Reports > Billing > Reports**.
-2. Pilih tanggal mulai dan tanggal akhir.
-3. Pilih domain (superadmin) atau caller ID jika perlu.
-4. Klik **Rate CDRs**.
+1. Go to **Reports > Billing > Reports**.
+2. Select the start and end dates.
+3. Select a domain (superadmin) or caller ID if needed.
+4. Click **Rate CDRs**.
 
-Tombol ini memproses CDR outbound yang belum ada di `v_cdr_rated` sesuai filter tanggal dan domain.
+This processes outbound CDRs that are not yet in `v_cdr_rated` for the selected date range and domain.
 
-### Rating Otomatis dengan Cron
+### Automatic Rating with Cron
 
-Script CLI: `/var/www/fusionpbx/app/billing/billing_cron.php`.
+CLI script: `/var/www/fusionpbx/app/billing/billing_cron.php`.
 
-Jalankan manual untuk uji coba:
+Run it manually for testing:
 
 ```bash
 sudo -u www-data php /var/www/fusionpbx/app/billing/billing_cron.php
 ```
 
-Backfill periode tertentu:
+Backfill a specific period:
 
 ```bash
 sudo -u www-data php /var/www/fusionpbx/app/billing/billing_cron.php \
@@ -456,16 +456,16 @@ sudo -u www-data php /var/www/fusionpbx/app/billing/billing_cron.php \
   --end=2026-01-31
 ```
 
-Domain tertentu:
+Restrict to one domain:
 
 ```bash
 sudo -u www-data php /var/www/fusionpbx/app/billing/billing_cron.php \
   --domain=<DOMAIN_UUID>
 ```
 
-> Gunakan format `--start=YYYY-MM-DD`, `--end=YYYY-MM-DD`, dan `--domain=UUID` (tanda sama dengan). Tanpa argumen, script memproses CDR dari awal bulan berjalan sampai hari ini.
+> Use the `--start=YYYY-MM-DD`, `--end=YYYY-MM-DD`, and `--domain=UUID` formats (with an equals sign). With no arguments, the script processes CDRs from the start of the current month through today.
 
-Contoh cron setiap 15 menit:
+Example cron entry every 15 minutes:
 
 ```bash
 sudo mkdir -p /var/log/fusionpbx
@@ -473,7 +473,7 @@ sudo touch /var/log/fusionpbx/billing_cron.log
 sudo chown www-data:www-data /var/log/fusionpbx/billing_cron.log
 ```
 
-Buat file `/etc/cron.d/billing-fusionpbx`:
+Create `/etc/cron.d/billing-fusionpbx`:
 
 ```cron
 SHELL=/bin/bash
@@ -481,15 +481,15 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 */15 * * * * www-data flock -n /tmp/billing_cron.lock /usr/bin/php /var/www/fusionpbx/app/billing/billing_cron.php >> /var/log/fusionpbx/billing_cron.log 2>&1
 ```
 
-`flock -n` mencegah dua proses rating berjalan bersamaan. Jika `flock` tidak tersedia, hapus bagian tersebut.
+`flock -n` prevents two rating processes from running at the same time. If `flock` is unavailable, remove that part.
 
-Cek log:
+Check the log:
 
 ```bash
 sudo tail -f /var/log/fusionpbx/billing_cron.log
 ```
 
-Contoh output:
+Example output:
 
 ```text
 [2026-01-31 10:15:01] Rating CDRs from 2026-01-01 to 2026-01-31
@@ -497,197 +497,197 @@ Contoh output:
 [2026-01-31 10:15:03] Rated 128 CDRs successfully.
 ```
 
-### Logika Perhitungan
+### Calculation Logic
 
-CDR yang diproses harus memenuhi:
+A CDR is processed only when:
 
 - `direction = 'outbound'`
 - `billsec > 0`
-- `hangup_cause` bukan `ORIGINATOR_CANCEL`, `CALL_REJECTED`, `NO_ANSWER`, atau `UNALLOCATED_NUMBER`
-- belum ada di `v_cdr_rated`
+- `hangup_cause` is not `ORIGINATOR_CANCEL`, `CALL_REJECTED`, `NO_ANSWER`, or `UNALLOCATED_NUMBER`
+- it is not already present in `v_cdr_rated`
 
-Rumus:
+Formulas:
 
 ```text
 billable_seconds = ceil(billsec / rate_increment) * rate_increment
 total_cost       = (rate_cost / 60) * billable_seconds + rate_setup_fee
-sale_cost        = (rate_sale_cost / 60) * billable_seconds + rate_setup_fee   (jika rate_sale_cost > 0)
-profit           = sale_cost - total_cost                                       (jika sale_cost > 0)
+sale_cost        = (rate_sale_cost / 60) * billable_seconds + rate_setup_fee   (if rate_sale_cost > 0)
+profit           = sale_cost - total_cost                                      (if sale_cost > 0)
 ```
 
-Contoh 1 - increment 60 detik:
+Example 1 - 60-second increment:
 
 ```text
-billsec          = 65 detik
+billsec          = 65 seconds
 rate_increment   = 60
-billable_seconds = ceil(65 / 60) * 60 = 120 detik
-rate_cost        = Rp 900/menit
-setup_fee        = Rp 0
-total_cost       = (900 / 60) * 120 + 0 = Rp 1.800
+billable_seconds = ceil(65 / 60) * 60 = 120 seconds
+rate_cost        = IDR 900/minute
+setup_fee        = IDR 0
+total_cost       = (900 / 60) * 120 + 0 = IDR 1,800
 
-rate_sale_cost   = Rp 1.200/menit
-sale_cost        = (1200 / 60) * 120 + 0 = Rp 2.400
-profit           = 2.400 - 1.800 = Rp 600
+rate_sale_cost   = IDR 1,200/minute
+sale_cost        = (1200 / 60) * 120 + 0 = IDR 2,400
+profit           = 2,400 - 1,800 = IDR 600
 ```
 
-Contoh 2 - increment 6 detik:
+Example 2 - 6-second increment:
 
 ```text
-billsec          = 65 detik
+billsec          = 65 seconds
 rate_increment   = 6
-billable_seconds = ceil(65 / 6) * 6 = 66 detik
-total_cost       = (900 / 60) * 66 = Rp 990
+billable_seconds = ceil(65 / 6) * 6 = 66 seconds
+total_cost       = (900 / 60) * 66 = IDR 990
 ```
 
-Jika **tidak ada tarif yang cocok**, aplikasi tetap menulis baris ke `v_cdr_rated` dengan `total_cost = 0`. Tujuannya agar CDR tersebut tidak diproses berulang kali. Karena itu, setelah menambah tarif baru, CDR lama yang sudah terlanjur tercatat nol harus dihapus dulu dari `v_cdr_rated` sebelum di-rating ulang.
+If **no rate matches**, the application still writes a row to `v_cdr_rated` with `total_cost = 0`. This prevents the CDR from being processed repeatedly. Therefore, after adding a new rate, delete the affected zero-cost rows from `v_cdr_rated` before rating them again.
 
-## Laporan dan Invoice
+## Reports and Invoices
 
 ### Billing Report
 
 Menu: **Reports > Billing > Reports**.
 
-Fitur:
+Features:
 
-- Filter tanggal mulai/akhir, domain, caller ID, dan jumlah baris per halaman.
-- Menampilkan tanggal, caller, tujuan, provider, tipe panggilan, nama tarif, durasi, billable seconds, rate, cost, sale, dan profit.
-- Tombol **Rate CDRs** untuk memproses CDR yang belum di-rating.
-- Tombol hapus untuk menghapus baris rating terpilih (permission `billing_rates_delete`).
-- Tombol menuju Invoice dengan filter tanggal/domain/caller yang sama.
+- Filters for start/end date, domain, caller ID, and rows per page.
+- Displays date, caller, destination, provider, call type, rate name, duration, billable seconds, rate, cost, sale, and profit.
+- **Rate CDRs** button to process unrated CDRs.
+- Delete button for selected rating rows (requires `billing_rates_delete`).
+- Button to open the Invoice page with the same date/domain/caller filters.
 
 ### Invoice
 
 Menu: **Reports > Billing > Invoice**.
 
-Fitur:
+Features:
 
-- Filter tanggal, status `invoiced`, provider, domain, dan caller ID.
-- Default hanya menampilkan CDR yang **belum** di-invoice (`invoiced = false`).
-- Export **CSV** dan **PDF** sesuai filter.
-- Centang baris lalu klik **Mark Invoiced** untuk menandai sudah ditagihkan.
-- Total tagihan ditampilkan di bagian bawah.
+- Filters for date, `invoiced` status, provider, domain, and caller ID.
+- By default, only CDRs that are **not** invoiced are shown (`invoiced = false`).
+- **CSV** and **PDF** export using the current filters.
+- Select rows and click **Mark Invoiced** to mark them as billed.
+- The grand total is displayed at the bottom.
 
-Catatan:
+Notes:
 
-- Invoice memakai nilai `total_cost` (biaya), bukan `rate_sale_cost`. Jika Anda menjual ke pelanggan dengan harga jual, gunakan kolom **Sale** dan **Profit** di Billing Report.
-- Export PDF membutuhkan TCPDF di `/var/www/fusionpbx/resources/tcpdf/tcpdf.php`.
-- Filter `invoiced = true` dipakai untuk melihat riwayat yang sudah ditandai.
+- The invoice uses `total_cost`, not `rate_sale_cost`. If you resell to customers at a sale price, use the **Sale** and **Profit** columns in the Billing Report.
+- PDF export requires TCPDF at `/var/www/fusionpbx/resources/tcpdf/tcpdf.php`.
+- Use the `invoiced = true` filter to browse records that have already been marked.
 
-## Checklist Deploy
+## Deployment Checklist
 
-- [ ] Backup database dan folder `app` selesai.
-- [ ] Kode ada di `/var/www/fusionpbx/app/billing`.
-- [ ] Owner `www-data:www-data`, permission direktori `755`, file `644`.
-- [ ] `php -l` semua file lolos.
-- [ ] Schema upgrade berhasil; 4 tabel terbentuk.
-- [ ] Kolom `v_gateways.provider_uuid` sudah dibuat dan di-index.
-- [ ] Menu **Reports > Billing** muncul setelah logout/login.
-- [ ] Permission group sudah sesuai.
-- [ ] Tipe panggilan, provider, dan tarif sudah diisi.
-- [ ] Gateway sudah dipetakan ke provider.
-- [ ] Cron berjalan dan log terisi.
-- [ ] Satu panggilan uji berhasil di-rating dengan biaya benar.
-- [ ] Invoice bisa tampil, export CSV, dan export PDF.
-- [ ] Akses web sudah HTTPS dan dibatasi.
+- [ ] Database and `app` folder backed up.
+- [ ] Code is in `/var/www/fusionpbx/app/billing`.
+- [ ] Owner is `www-data:www-data`, directories `755`, files `644`.
+- [ ] `php -l` passes for every file.
+- [ ] Schema upgrade succeeded; all 4 tables exist.
+- [ ] `v_gateways.provider_uuid` column created and indexed.
+- [ ] **Reports > Billing** menu appears after logout/login.
+- [ ] Group permissions are correct.
+- [ ] Call types, providers, and rates are populated.
+- [ ] Gateways are mapped to providers.
+- [ ] Cron is running and the log is being written.
+- [ ] A test call is rated with the correct cost.
+- [ ] Invoice page loads, and CSV/PDF export works.
+- [ ] Web access uses HTTPS and is restricted.
 
 ## Troubleshooting
 
-### Halaman `/app/billing/billing.php` 404
+### `/app/billing/billing.php` returns 404
 
-- Pastikan folder benar-benar bernama `billing` di `/var/www/fusionpbx/app/`.
-- Pastikan file `billing.php` ada di dalamnya.
-- Cek konfigurasi Nginx/Apache dan `root` web server.
-- Cek permission file dan owner.
+- Make sure the folder is named exactly `billing` inside `/var/www/fusionpbx/app/`.
+- Make sure `billing.php` exists inside it.
+- Check the Nginx/Apache configuration and web root.
+- Check file permissions and ownership.
 
 ### "access denied"
 
-- Permission belum terdaftar. Jalankan **Permission Defaults** atau `upgrade.php --permissions`.
-- Group user belum punya permission terkait.
-- Session belum diperbarui. Logout lalu login kembali.
+- Permissions are not registered yet. Run **Permission Defaults** or `upgrade.php --permissions`.
+- The user's group does not have the required permission.
+- The session is stale. Log out and log back in.
 
-### Halaman blank atau HTTP 500
+### Blank page or HTTP 500
 
 ```bash
 sudo tail -n 100 /var/log/nginx/error.log
 sudo tail -n 100 /var/log/php*-fpm.log
 ```
 
-Cek juga:
+Also check:
 
 ```bash
 cd /var/www/fusionpbx/app/billing
 for f in *.php; do php -l "$f"; done
 ```
 
-Pastikan ekstensi `pdo_pgsql` dan `mbstring` aktif.
+Make sure the `pdo_pgsql` and `mbstring` extensions are enabled.
 
-### Menu Billing tidak muncul
+### Billing menu does not appear
 
-- Jalankan **Menu Defaults** (atau tambah menu manual di **Advanced > Menu Manager**).
-- Pastikan parent menu `Reports` ada.
-- Pastikan group user termasuk `admin` atau `superadmin`.
-- Di **Advanced > Menu Manager**, pastikan menu tidak berstatus *protected*.
-- Logout lalu login kembali.
+- Run **Menu Defaults** (or add the menu manually through **Advanced > Menu Manager**).
+- Make sure the parent `Reports` menu exists.
+- Make sure the user's group includes `admin` or `superadmin`.
+- In **Advanced > Menu Manager**, make sure the menu is not marked as *protected*.
+- Log out and log back in.
 
-### Cron gagal: `column "provider_uuid" does not exist`
+### Cron fails with `column "provider_uuid" does not exist`
 
-Kolom `v_gateways.provider_uuid` belum dibuat. Jalankan SQL pada [langkah 5](#5-tambah-kolom-provider_uuid-di-v_gateways).
+The `v_gateways.provider_uuid` column has not been created. Run the SQL from [step 5](#5-add-the-provider_uuid-column-to-v_gateways).
 
-### CDR tidak kunjung ter-rating
+### CDRs are not being rated
 
-Periksa satu per satu:
+Check each item:
 
-1. CDR benar-benar ada dan `direction = 'outbound'`, `billsec > 0`:
+1. The CDR exists with `direction = 'outbound'` and `billsec > 0`:
 
    ```bash
    sudo -u postgres psql fusionpbx -c "select xml_cdr_uuid, destination_number, billsec, hangup_cause from v_xml_cdr where direction = 'outbound' order by start_stamp desc limit 10;"
    ```
 
-2. `hangup_cause` bukan salah satu yang dikecualikan.
-3. CDR belum ada di `v_cdr_rated`:
+2. `hangup_cause` is not one of the excluded values.
+3. The CDR is not already in `v_cdr_rated`:
 
    ```bash
    sudo -u postgres psql fusionpbx -c "select count(*) from v_xml_cdr c where c.direction = 'outbound' and c.billsec > 0 and not exists (select 1 from v_cdr_rated r where r.xml_cdr_uuid = c.xml_cdr_uuid);"
    ```
 
-4. Ada tarif enabled dengan prefix yang cocok.
-5. Tanggal CDR masuk rentang cron (default awal bulan sampai hari ini).
-6. Timezone PHP dan database konsisten. Cek:
+4. An enabled rate exists with a matching prefix.
+5. The CDR date falls within the cron range (default: start of the current month through today).
+6. PHP and database timezones are consistent. Check:
 
    ```bash
    php -r "echo date_default_timezone_get(), PHP_EOL;"
    sudo -u postgres psql fusionpbx -c "show timezone;"
    ```
 
-### Biaya selalu Rp 0
+### Cost is always IDR 0
 
-- Tidak ada tarif yang cocok, sehingga aplikasi menulis baris nol.
-- Prefix tarif tidak sesuai nomor tujuan.
-- Tarif berstatus `disabled`.
-- CDR sudah pernah di-rating nol; hapus baris terkait dari `v_cdr_rated` lalu rating ulang.
+- No rate matched, so the application wrote a zero-cost row.
+- The rate prefix does not match the destination number.
+- The rate is `disabled`.
+- The CDR was already rated at zero; delete the related row from `v_cdr_rated` and rate it again.
 
-### Profit selalu Rp 0
+### Profit is always IDR 0
 
-- `rate_sale_cost` belum diisi. Ingat, import CSV tarif belum mendukung kolom ini.
-- Isi harga jual lewat halaman edit tarif, lalu rating ulang CDR terkait.
+- `rate_sale_cost` is not set. Remember that rate CSV import does not support this column.
+- Fill in the sale price on the rate edit page, then re-rate the affected CDRs.
 
-### Export PDF error
+### PDF export fails
 
-- Pastikan `/var/www/fusionpbx/resources/tcpdf/tcpdf.php` ada.
-- Pastikan ekstensi PHP yang dibutuhkan TCPDF aktif (umumnya `gd`, `mbstring`).
-- Cek log PHP untuk detail error.
+- Verify that `/var/www/fusionpbx/resources/tcpdf/tcpdf.php` exists.
+- Verify the PHP extensions required by TCPDF are enabled (usually `gd` and `mbstring`).
+- Check the PHP log for details.
 
-### Tarif salah provider terpakai
+### The wrong provider's rate is used
 
-- Pastikan `v_gateways.provider_uuid` terisi untuk gateway tersebut.
-- Pastikan nama gateway di `v_gateways` sama dengan yang muncul di `last_arg` CDR.
-- Jika `provider_uuid` kosong, aplikasi memakai tarif provider mana pun dengan prefix terpanjang.
+- Make sure `v_gateways.provider_uuid` is populated for that gateway.
+- Make sure the gateway name in `v_gateways` matches the name in the CDR `last_arg`.
+- If `provider_uuid` is empty, the application uses any provider's rate with the longest matching prefix.
 
-## Backup, Upgrade, dan Uninstall
+## Backup, Upgrade, and Uninstall
 
-### Backup Rutin
+### Regular Backups
 
-Backup tabel billing dan folder aplikasi:
+Back up the billing tables and application folder:
 
 ```bash
 sudo -u postgres pg_dump fusionpbx \
@@ -697,7 +697,7 @@ sudo -u postgres pg_dump fusionpbx \
 sudo tar czf /root/billing-app-$(date +%F).tar.gz /var/www/fusionpbx/app/billing
 ```
 
-### Upgrade Aplikasi
+### Upgrading the Application
 
 ```bash
 cd /var/www/fusionpbx/app/billing
@@ -707,20 +707,20 @@ sudo -u www-data php /var/www/fusionpbx/core/upgrade/upgrade.php --schema
 sudo -u www-data php /var/www/fusionpbx/core/upgrade/upgrade.php --permissions
 ```
 
-Logout lalu login kembali setelah upgrade.
+Log out and log back in after upgrading.
 
-### Uninstall
+### Uninstalling
 
-Hapus aplikasi dari FusionPBX:
+Remove the application from FusionPBX:
 
 ```bash
-# Hapus folder aplikasi
+# Remove the application folder
 sudo rm -rf /var/www/fusionpbx/app/billing
 
-# Hapus menu Billing lewat Advanced > Menu Manager
+# Remove the Billing menu through Advanced > Menu Manager
 ```
 
-Jika ingin menghapus data juga (**permanen, backup dulu**):
+To delete the data as well (**permanent, back up first**):
 
 ```bash
 sudo -u postgres psql fusionpbx <<'SQL'
@@ -732,43 +732,43 @@ ALTER TABLE v_gateways DROP COLUMN IF EXISTS provider_uuid;
 SQL
 ```
 
-Hapus juga permission `billing_*`, `provider_*`, dan `call_type_*` dari Group Manager jika tidak dipakai lagi.
+Also remove the `billing_*`, `provider_*`, and `call_type_*` permissions from Group Manager if they are no longer needed.
 
-## Keamanan
+## Security
 
-- Jalankan FusionPBX di belakang HTTPS.
-- Batasi akses halaman admin dan `/app/billing/` hanya dari IP/VPN kantor jika memungkinkan.
-- Gunakan akun superadmin hanya untuk konfigurasi; admin harian cukup memakai group `admin`.
-- Jangan mengekspos `billing_cron.php` lewat web; script ini untuk CLI.
-- Lindungi file backup yang berisi data tarif dan CDR.
-- Review log cron dan log web server secara berkala.
+- Run FusionPBX behind HTTPS.
+- Restrict access to admin pages and `/app/billing/` to office IPs or a VPN where possible.
+- Use a superadmin account only for configuration; day-to-day admins can use the `admin` group.
+- Never expose `billing_cron.php` through the web; it is intended for CLI use.
+- Protect backup files that contain rate and CDR data.
+- Review cron and web server logs regularly.
 
-## Struktur File
+## File Structure
 
-| File | Fungsi |
+| File | Purpose |
 |---|---|
-| `app_config.php` | Definisi aplikasi, permission, dan schema database |
-| `app_menu.php` | Menu FusionPBX (di bawah Reports) |
-| `app_languages.php` | Terjemahan label (English/Indonesia) |
-| `billing.php` | Dashboard ringkasan |
-| `billing_providers.php` | Daftar provider, export CSV, hapus |
-| `billing_provider_edit.php` | Tambah/edit provider |
-| `billing_providers_import.php` | Import provider dari CSV |
-| `billing_call_types.php` | Daftar tipe panggilan |
-| `billing_call_type_edit.php` | Tambah/edit tipe panggilan |
-| `billing_call_types_import.php` | Import tipe panggilan |
-| `billing_rates.php` | Daftar tarif, export CSV |
-| `billing_rate_edit.php` | Tambah/edit tarif |
-| `billing_rates_import.php` | Import tarif dari CSV |
-| `billing_rate_delete.php` | Hapus tarif |
-| `billing_report.php` | Rating manual dan laporan rinci |
-| `billing_invoice.php` | Invoice, export CSV/PDF, mark invoiced |
-| `billing_cron.php` | Rating otomatis lewat CLI/cron |
+| `app_config.php` | Application definition, permissions, and database schema |
+| `app_menu.php` | FusionPBX menu (under Reports) |
+| `app_languages.php` | Label translations (English/Indonesian) |
+| `billing.php` | Summary dashboard |
+| `billing_providers.php` | Provider list, CSV export, delete |
+| `billing_provider_edit.php` | Add/edit provider |
+| `billing_providers_import.php` | Import providers from CSV |
+| `billing_call_types.php` | Call type list |
+| `billing_call_type_edit.php` | Add/edit call type |
+| `billing_call_types_import.php` | Import call types from CSV |
+| `billing_rates.php` | Rate list, CSV export |
+| `billing_rate_edit.php` | Add/edit rate |
+| `billing_rates_import.php` | Import rates from CSV |
+| `billing_rate_delete.php` | Delete rate |
+| `billing_report.php` | Manual rating and detailed report |
+| `billing_invoice.php` | Invoice, CSV/PDF export, mark invoiced |
+| `billing_cron.php` | Automatic rating via CLI/cron |
 
-## Lisensi
+## License
 
-`app_config.php` mendeklarasikan lisensi **Mozilla Public License 1.1**. Repository ini belum menyertakan file `LICENSE`; konfirmasi ke pemilik repository sebelum melakukan redistribusi.
+`app_config.php` declares the **Mozilla Public License 1.1**. This repository does not include a `LICENSE` file; confirm with the repository owner before redistributing.
 
 ---
 
-Dibuat untuk komunitas FusionPBX. Pull request dan perbaikan dokumentasi dipersilakan.
+Built for the FusionPBX community. Pull requests and documentation improvements are welcome.
